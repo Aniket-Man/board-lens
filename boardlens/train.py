@@ -121,7 +121,7 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--log-every", type=int, default=25)
     ap.add_argument("--val-every", type=int, default=250)
-    ap.add_argument("--val-positions", type=int, default=1024)
+    ap.add_argument("--val-positions", type=int, default=512)
     ap.add_argument("--val-batches", type=int, default=0, help="(unused, kept for CLI compatibility)")
     ap.add_argument("--save-every", type=int, default=500)
     ap.add_argument("--time-limit-minutes", type=float, default=0.0, help="graceful stop after N minutes (0 = none)")

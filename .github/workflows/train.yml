@@ -1,4 +1,4 @@
-name: Train BoardLens LM
+﻿name: Train BoardLens LM
 
 # Trains the chess language model on GitHub-hosted runners:
 #   1. fetches real tournament games (PGN Mentor collections)
@@ -13,16 +13,16 @@ on:
     inputs:
       max_broad:
         description: "Broad pool: number of real games for pre-training"
-        default: "30000"
+        default: "24000"
       max_elite:
         description: "Elite pool: number of 2500+ games for fine-tuning"
-        default: "30000"
+        default: "24000"
       pretrain_steps:
         description: "Pre-training optimizer steps (upper bound)"
         default: "4000"
       finetune_steps:
         description: "Fine-tuning optimizer steps (upper bound)"
-        default: "2500"
+        default: "2000"
       batch_size:
         description: "Batch size"
         default: "64"
@@ -31,7 +31,7 @@ on:
         default: "60"
       finetune_minutes:
         description: "Wall-clock budget for fine-tuning (minutes)"
-        default: "45"
+        default: "35"
 
 permissions:
   contents: read

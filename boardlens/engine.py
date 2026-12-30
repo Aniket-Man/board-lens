@@ -261,19 +261,22 @@ class BoardLensEngine:
 
         q = np.zeros(len(candidates), dtype=np.float64)
         pv = [None] * len(candidates)
+        pv_san = [None] * len(candidates)
         for j, ce in enumerate(child_evals):
             if ce["terminal"] == "checkmate":
                 q[j] = 1.0
                 pv[j] = ["#"]
+                pv_san[j] = ["#"]
             elif ce["terminal"] == "stalemate":
                 q[j] = 0.5
                 pv[j] = ["="]
+                pv_san[j] = ["="]
             else:
                 q[j] = 1.0 - _expected_score(ce["value"])
 
         if depth >= 2:
             # One more ply: expand the opponent's top-width replies.
-            reply_info = []          # per candidate: (reply_indices, opp_probs)
+            reply_info = []          # per candidate: (reply_indices, opp_probs, reply_sans)
             reply_snaps = []
             for j, i in enumerate(candidates):
                 ce = child_evals[j]
@@ -285,14 +288,16 @@ class BoardLensEngine:
                 reps = [int(r) for r in r_order]
                 board.make_move(root_moves[i])
                 h2 = (history + [move_to_id(root_moves[i])])[-H:] if H > 0 else []
+                rep_sans = []
                 for r in reps:
                     m2 = ce["moves"][r]
+                    rep_sans.append(board.san(m2))
                     board.make_move(m2)
                     h3 = (h2 + [move_to_id(m2)])[-H:] if H > 0 else []
                     reply_snaps.append(self._snapshot(board, h3))
                     board.unmake_move()
                 board.unmake_move()
-                reply_info.append((reps, ce["probs"][reps]))
+                reply_info.append((reps, ce["probs"][reps], rep_sans))
             reply_evals = self._eval_snaps(reply_snaps)
             nodes += len(reply_snaps)
 
@@ -301,9 +306,10 @@ class BoardLensEngine:
                 info = reply_info[j]
                 if info is None:
                     continue  # terminal child already handled
-                reps, rweights = info
+                reps, rweights, rep_sans = info
                 root_vals = np.empty(len(reps), dtype=np.float64)
                 best_reply = None
+                best_reply_san = None
                 best_reply_val = 2.0
                 for k in range(len(reps)):
                     re = reply_evals[ptr]
@@ -317,7 +323,8 @@ class BoardLensEngine:
                     root_vals[k] = rv
                     if rv < best_reply_val:
                         best_reply_val = rv
-                        best_reply = re["uci"][reps[k]]
+                        best_reply = child_evals[j]["uci"][reps[k]]
+                        best_reply_san = rep_sans[k]
                 w = rweights / max(float(rweights.sum()), 1e-12)
                 mean_val = float(np.dot(w, root_vals))
                 min_val = float(root_vals.min())
@@ -325,6 +332,7 @@ class BoardLensEngine:
                 # opponent's plausible replies
                 q[j] = 0.5 * mean_val + 0.5 * min_val
                 pv[j] = [board.move_to_uci(root_moves[i]), best_reply]
+                pv_san[j] = [board.san(root_moves[i]), best_reply_san]
 
         # Blend look-ahead value with the policy prior.
         p_norm = root_probs[candidates] / p_sum
@@ -349,6 +357,7 @@ class BoardLensEngine:
                 "q": float(q[j]),
                 "score": float(scores[j]),
                 "pv": pv[j],
+                "pv_san": pv_san[j],
                 "chosen": j == choice,
             })
         top_policy = [
