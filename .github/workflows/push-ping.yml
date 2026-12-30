@@ -1,0 +1,13 @@
+﻿name: Push ping
+on:
+  push:
+    paths:
+      - .github/workflows/push-ping.yml
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "push-triggered runner online $(uname -a)"
