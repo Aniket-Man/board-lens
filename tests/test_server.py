@@ -100,6 +100,9 @@ class TestServer(unittest.TestCase):
         self.assertTrue(s["over"])
         self.assertEqual(s["sans"][-1], "Qxf7#")
         self.assertEqual(s["material"]["diff"], 1)  # Qxf7 won a pawn for White
+        self.assertEqual(s["material"]["w"], 39)
+        self.assertEqual(s["material"]["b"], 38)
+        self.assertEqual(s["captured_value"], {"w": 1, "b": 0})
         self.assertEqual(s["captured"]["w"], ["p"])
         # illegal move and malformed input
         st, err = self.post("/api/state", {"moves": ["e2e5"]})

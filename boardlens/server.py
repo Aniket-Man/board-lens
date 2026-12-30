@@ -131,9 +131,10 @@ def compute_state(moves_uci: list[str]) -> dict:
         "legal": legal,
         "last_move": canon[-1] if canon else None,
         "captured": captured,
-        # remaining piece value: 39 = 8+8+2*3+2*3+2*5+9 per side
-        "material": {"w": 39 - cap_value["w"], "b": 39 - cap_value["b"],
-                     "diff": cap_value["b"] - cap_value["w"]},
+        # remaining piece value: 39 = 8+8+2*3+2*3+2*5+9 per side.
+        # cap_value[color] is the value that colour has captured from the opponent.
+        "material": {"w": 39 - cap_value["b"], "b": 39 - cap_value["w"],
+                     "diff": cap_value["w"] - cap_value["b"]},
         "captured_value": cap_value,
     }
 
