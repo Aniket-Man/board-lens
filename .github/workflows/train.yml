@@ -112,6 +112,10 @@ jobs:
             --time-limit-minutes "${{ inputs.finetune_minutes }}" --threads 4 --seed 2027 \
             2>&1 | tee logs/finetune.log
 
+      - name: Plot training curves
+        if: always()
+        run: python scripts/plot_training.py --out logs/training_curves.svg checkpoints/pretrain checkpoints/finetune || true
+
       - name: Report results
         if: always()
         run: |

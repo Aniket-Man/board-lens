@@ -21,8 +21,20 @@ GLYPHS = {
 }
 
 
+def _unicode_ok() -> bool:
+    enc = getattr(sys.stdout, "encoding", None) or "ascii"
+    try:
+        "♞".encode(enc)
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
 def render_board(board: Board, flipped: bool = False) -> str:
     """Compact text board from a :class:`Board`."""
+    glyphs = GLYPHS if _unicode_ok() else {k: v.upper() if k.isupper() else v.lower() for k, v in
+                                           {"P": "P", "N": "N", "B": "B", "R": "R", "Q": "Q", "K": "K",
+                                            "p": "p", "n": "n", "b": "b", "r": "r", "q": "q", "k": "k"}.items()}
     rows = []
     for r in range(7, -1, -1) if not flipped else range(8):
         cells = []
@@ -34,7 +46,7 @@ def render_board(board: Board, flipped: bool = False) -> str:
                 ch = "PNBRQK"[((pc & 7) - 1)]
                 if pc & 8:
                     ch = ch.lower()
-                cells.append(f" {GLYPHS[ch]} ")
+                cells.append(f" {glyphs[ch]} ")
         rows.append(f"{r + 1} |" + "|".join(cells) + "|")
     lines = ["    a  b  c  d  e  f  g  h" if not flipped else "    h  g  f  e  d  c  b  a"]
     lines += rows
@@ -163,6 +175,11 @@ def cmd_selfplay(args) -> int:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
     ap = argparse.ArgumentParser(prog="boardlens", description="BoardLens terminal tools")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
