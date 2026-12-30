@@ -103,19 +103,68 @@ python -m boardlens.data build --max-broad 24000 --max-elite 24000 \
     --workers 4 --chunk-size 200 --val-every 40 --seed 1234
 
 python -m boardlens.train --data data/processed/pretrain --out checkpoints/pretrain \
-    --steps 4000 --batch-size 64 --lr 1e-3 --min-lr 5e-5 --warmup 150 \
+    --steps 11000 --batch-size 64 --lr 1e-3 --min-lr 5e-5 --warmup 150 \
     --val-every 250 --val-positions 512 --save-every 1000
 
 python -m boardlens.train --data data/processed/finetune --out checkpoints/finetune \
     --init checkpoints/pretrain/final.pt \
-    --steps 2000 --batch-size 64 --lr 2e-4 --min-lr 1e-5 --warmup 100 \
+    --steps 4500 --batch-size 64 --lr 2e-4 --min-lr 1e-5 --warmup 100 \
     --val-every 200 --val-positions 512 --save-every 500
 ```
 
 ### Results
 
 <!-- RESULTS:START -->
-_Training run in progress — metrics are filled in from the GitHub Actions artifacts when the run completes._
+Trained on GitHub's hosted `ubuntu-latest` runner (4 CPU cores, float32) in
+[workflow run 52848867040](https://github.com/Aniket-Man/board-lens/actions/runs/52848867040):
+1 h 39 min wall-clock including data download, dataset build, both training
+stages, plotting and artifact upload.
+
+**Data** (52 PGN Mentor collections, 139.5 MB, deduplicated with blake2b):
+
+| Pool | Unique games built | Positions | Train / val positions | Avg legal moves | Median min Elo | Mean year |
+|---|---|---|---|---|---|---|
+| Broad (pre-train, 24k sampled) | 23,991 | 2,026,136 | 1,975,970 / 50,166 | 30.7 | 2330 | 2001 |
+| Elite 2500+ (fine-tune, 24k sampled) | 23,997 | 2,152,033 | 2,098,265 / 53,768 | 30.3 | 2640 | 2014 |
+
+**Training** (validation on 512 held-out positions from held-out games):
+
+| Stage | Step | Val loss | Policy loss | Policy top-1 | Policy top-3 | Value acc | Perplexity |
+|---|---|---|---|---|---|---|---|
+| Pre-train, random init | 0 | 3.611 | 3.335 | 3.7% | 11.3% | 35.2% | 28.1 |
+| Pre-train, best checkpoint | 7,500 | **3.086** | 2.815 | 21.1% | 38.1% | 40.8% | 16.7 |
+| Pre-train, final (60-min budget) | 8,098 | 3.089 | 2.818 | 21.3% | 38.1% | 36.7% | 16.7 |
+| Fine-tune, starting point on elite val | 0 | 3.103 | 2.824 | 19.5% | 38.5% | 35.4% | 16.8 |
+| Fine-tune, best checkpoint | 3,800 | **3.048** | 2.775 | 20.7% | 40.2% | 39.1% | 16.0 |
+| Fine-tune, final | 4,500 | 3.051 | 2.778 | 20.3% | 40.0% | 39.6% | 16.1 |
+
+Pre-training stopped gracefully at step 8,098 when its 60-minute wall-clock
+budget ran out (the runner's CPU had no AVX512-BF16, so it ran float32 at
+~145 examples/s); fine-tuning completed all 4,500 steps in 33 min. For
+reference, a uniform distribution over the ~30 legal moves has a loss of ~3.4
+and perplexity ~30.
+
+**What the model predicts** (fine-tuned `best.pt`, greedy policy):
+
+| Position | Model's top policy moves |
+|---|---|
+| Start position | 1. e4 — 45.9%, 2. d4 — 34.1%, 3. Nf3 — 11.0%, 4. c4 — 6.7%, 5. b3 — 0.6% |
+| After 1. e4 e5 | 1. Nf3 — 92.4%, 2. Nc3 — 2.4%, 3. Bc4 — 1.5%, 4. d4 — 0.9%, 5. Ne2 — 0.6% |
+
+**Sample self-play game** (lookahead, width 6, depth 2, temperature 0.3, seed 3):
+
+```
+1. Nf3 b6 2. g3 e6 3. c4 d5 4. d3 Ne7 5. Nc3 Ba6 6. a3 Nbc6 7. Bf4 dxc4
+8. e3 Nf5 9. Bd6 Bxd6 10. Bg2 O-O 11. O-O h6 12. b4 Bb5 13. Qa4 a5
+14. Qc2 Ba6 15. Rad1 a4 16. Ra1 Bb5 17. Nd4 Nfxd4 18. Ne2 Nxe2+ 19. Kh1
+Nxg3+ 20. fxg3 Qf6
+```
+
+![Training curves](reports/training_curves.svg)
+
+The trained checkpoints are uploaded by the workflow as the `boardlens-pretrain`
+and `boardlens-model` artifacts (not committed to git — download them with
+`gh run download <run-id> -n boardlens-model -D checkpoints/finetune`).
 <!-- RESULTS:END -->
 
 ---

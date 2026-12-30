@@ -19,10 +19,10 @@ on:
         default: "24000"
       pretrain_steps:
         description: "Pre-training optimizer steps (upper bound)"
-        default: "4000"
+        default: "11000"
       finetune_steps:
         description: "Fine-tuning optimizer steps (upper bound)"
-        default: "2000"
+        default: "4500"
       batch_size:
         description: "Batch size"
         default: "64"
