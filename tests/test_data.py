@@ -115,6 +115,33 @@ class TestDataset(unittest.TestCase):
         self.assertEqual(s["games_failed"], 0)
         meta = json.loads((self.pool_dir / "meta.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["positions"], s["positions"])
+        # Regression: chunk merging must offset legal lists by legal-move count,
+        # not by position count.  Classic chess averages ~30 legal moves; tiny
+        # values mean ragged offsets were shifted across chunks.
+        self.assertGreater(meta["avg_legal_moves"], 15.0)
+        self.assertGreater(s["legal_moves_total"], s["positions"] * 15)
+
+    def test_all_positions_have_valid_legal_lists(self):
+        from boardlens.data import load_dataset
+        ds = load_dataset(self.pool_dir)
+        lens = np.diff(np.asarray(ds.legal_offsets, dtype=np.int64))
+        self.assertEqual(len(lens), ds.n_positions)
+        self.assertTrue((lens > 0).all())
+        self.assertTrue((np.asarray(ds.target_idx) < lens).all())
+        # Every stored target move must be in that position's legal list.
+        for pos in range(ds.n_positions):
+            start = int(ds.legal_offsets[pos])
+            end = int(ds.legal_offsets[pos + 1])
+            tgt = int(ds.target_idx[pos])
+            self.assertLess(tgt, end - start)
+            ids = np.asarray(ds.legal_ids[start:end])
+            self.assertEqual(ids[tgt], int(ds.played[pos]))
+        # A batch from every game, with random positions, must have sane masks.
+        rng = np.random.default_rng(0)
+        sel = rng.integers(0, ds.n_positions, size=128)
+        batch = ds.make_batch(sel, block_size=132)
+        self.assertTrue((batch["legal_mask"].sum(axis=1) >= 1).all())
+        self.assertTrue((batch["target_idx"] < batch["legal_mask"].sum(axis=1)).all())
 
     def test_dataset_batch_alignment(self):
         from boardlens.data import load_dataset

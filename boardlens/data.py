@@ -361,12 +361,13 @@ def build_pool(name: str, games: list[dict], out_dir: Path, workers: int,
     try:
         for res in results_iter:
             base = len(played)
+            legal_base = len(legal_ids)
             played.frombytes(_as_array(res["played"], np.uint16).tobytes())
             target_idx.frombytes(_as_array(res["target_idx"], np.uint8).tobytes())
             value_target.frombytes(_as_array(res["value_target"], np.uint8).tobytes())
             legal_ids.frombytes(_as_array(res["legal_ids"], np.uint16).tobytes())
             packed.extend(res["packed"])
-            lo = _as_array(res["legal_offsets"], np.uint32)[1:].astype(np.uint64) + base
+            lo = _as_array(res["legal_offsets"], np.uint32)[1:].astype(np.uint64) + legal_base
             legal_offsets.frombytes(lo.astype(np.uint32).tobytes())
             go = _as_array(res["game_offsets"], np.uint32)[1:].astype(np.uint64) + base
             game_offsets.frombytes(go.astype(np.uint32).tobytes())
@@ -392,12 +393,21 @@ def build_pool(name: str, games: list[dict], out_dir: Path, workers: int,
         np.save(out_dir / fname, arr)
 
     played_arr = _as_array(played, np.uint16)
-    save("played.npy", played_arr)
-    save("target_idx.npy", _as_array(target_idx, np.uint8))
-    save("value_target.npy", _as_array(value_target, np.uint8))
+    target_arr = _as_array(target_idx, np.uint8)
     legal_offsets_arr = _as_array(legal_offsets, np.uint32)
-    save("legal_offsets.npy", legal_offsets_arr)
     legal_ids_arr = _as_array(legal_ids, np.uint16)
+    # Fail loudly if chunk merging ever misaligns the ragged legal-move lists.
+    legal_lens = np.diff(legal_offsets_arr.astype(np.int64))
+    if len(legal_lens) != len(played_arr):
+        raise ValueError(f"legal_offsets has {len(legal_lens)} entries for {len(played_arr)} positions")
+    if (legal_lens <= 0).any():
+        raise ValueError("corrupt dataset: some positions have zero legal moves")
+    if (target_arr >= legal_lens).any():
+        raise ValueError("corrupt dataset: target_idx out of range of its legal moves")
+    save("played.npy", played_arr)
+    save("target_idx.npy", target_arr)
+    save("value_target.npy", _as_array(value_target, np.uint8))
+    save("legal_offsets.npy", legal_offsets_arr)
     save("legal_ids.npy", legal_ids_arr)
     save("positions_packed.npy", np.frombuffer(bytes(packed), dtype=np.uint8).reshape(-1, PACKED_POSITION_BYTES))
     game_offsets_arr = _as_array(game_offsets, np.uint32)
@@ -475,6 +485,16 @@ class ChessDataset:
 
         self.n_games = len(self.game_offsets) - 1
         self.n_positions = int(self.game_offsets[-1])
+
+        # Integrity check: ragged legal-move offsets must line up with positions,
+        # and every played move must be a valid index into its legal-move list.
+        if int(self.legal_offsets[0]) != 0 or int(self.legal_offsets[-1]) != len(self.legal_ids):
+            raise ValueError(f"corrupt dataset in {self.path}: legal_offsets do not match legal_ids")
+        legal_lens = np.diff(np.asarray(self.legal_offsets, dtype=np.int64))
+        if len(legal_lens) != self.n_positions or (legal_lens <= 0).any():
+            raise ValueError(f"corrupt dataset in {self.path}: invalid legal-move list lengths")
+        if (np.asarray(self.target_idx) >= legal_lens).any():
+            raise ValueError(f"corrupt dataset in {self.path}: target_idx out of range")
         self.game_plies = np.diff(self.game_offsets)
         self.game_starts = self.game_offsets[:-1]
 
