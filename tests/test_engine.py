@@ -1,0 +1,77 @@
+import os
+import tempfile
+import unittest
+
+import torch
+
+from boardlens.chess import Board
+from boardlens.engine import BoardLensEngine, play_game
+from boardlens.model import GPT, GPTConfig
+
+
+class TestEngine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.manual_seed(3)
+        cls.tmp = tempfile.TemporaryDirectory()
+        model = GPT(GPTConfig(n_layer=1, n_head=2, n_embd=32, mlp_mult=2.0, block_size=132))
+        cls.path = os.path.join(cls.tmp.name, "tiny.pt")
+        model.save(cls.path)
+        cls.engine = BoardLensEngine(cls.path, threads=2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_analyze_startpos(self):
+        info = self.engine.analyze([])
+        self.assertEqual(info["status"], "ongoing")
+        self.assertEqual(info["legal_count"], 20)
+        self.assertEqual(len(info["policy"]), 5)
+        self.assertAlmostEqual(sum(p["prob"] for p in info["policy"]) <= 1.0001, True)
+        self.assertAlmostEqual(info["value"]["loss"] + info["value"]["draw"] + info["value"]["win"], 1.0, places=5)
+
+    def test_choose_lm_legal(self):
+        for seed in range(4):
+            res = self.engine.choose_move([], mode="lm", temperature=1.0, seed=seed)
+            self.assertIn(res["uci"], {self.engine._position_from_history([])[0].move_to_uci(m)
+                                       for m in self.engine._position_from_history([])[0].legal_moves()})
+            self.assertEqual(res["mode"], "lm")
+            self.assertEqual(res["nodes"], 1)
+
+    def test_choose_argmax_deterministic(self):
+        a = self.engine.choose_move([], mode="lm", temperature=0.0)
+        b = self.engine.choose_move([], mode="lm", temperature=0.0)
+        self.assertEqual(a["uci"], b["uci"])
+
+    def test_lookahead(self):
+        res = self.engine.choose_move(["e2e4", "e7e5"], mode="lookahead", depth=2, width=4, temperature=0.0)
+        board = Board()
+        for u in ["e2e4", "e7e5"]:
+            board.make_move(board.uci_to_move(u))
+        self.assertIn(res["uci"], [board.move_to_uci(m) for m in board.legal_moves()])
+        self.assertGreater(res["nodes"], 5)
+        self.assertEqual(len(res["candidates"]), 4)
+        self.assertTrue(any(c["chosen"] for c in res["candidates"]))
+        self.assertEqual(sum(c["chosen"] for c in res["candidates"]), 1)
+
+    def test_terminal_position_rejected(self):
+        with self.assertRaises(ValueError):
+            self.engine.choose_move(fen="rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
+
+    def test_illegal_history_rejected(self):
+        with self.assertRaises(ValueError):
+            self.engine.analyze(["e2e5"])
+
+    def test_play_game_short(self):
+        # Random-weight tiny model with depth 1 search; game must be legal and finish/limit cleanly.
+        out = play_game(self.engine, self.engine,
+                        {"mode": "lookahead", "depth": 1, "width": 3, "temperature": 0.0},
+                        {"mode": "lm", "temperature": 0.0},
+                        max_plies=6, seed=1)
+        self.assertEqual(len(out["moves"]), 6)
+        self.assertIn(out["status"], ("ongoing", "checkmate", "stalemate", "draw-50", "draw-material", "draw-repetition"))
+
+
+if __name__ == "__main__":
+    unittest.main()

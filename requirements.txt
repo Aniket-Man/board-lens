@@ -1,0 +1,5 @@
+numpy>=2.0
+zstandard>=0.22
+pytest>=8.0
+# PyTorch (CPU build) is installed separately, see README:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu

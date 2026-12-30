@@ -1,0 +1,31 @@
+# local secrets / tool config (never commit API keys)
+opencode.json
+
+# datasets and raw downloads (fetched on demand by scripts/fetch_data.py)
+data/raw/
+data/processed/
+data/test_processed/
+data/fetch.log
+
+# model checkpoints & training outputs
+checkpoints/
+logs/
+*.pt
+*.pth
+*.pkl
+*.npy
+*.npz
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

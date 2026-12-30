@@ -1,0 +1,155 @@
+name: Train BoardLens LM
+
+# Trains the chess language model on GitHub-hosted runners:
+#   1. fetches real tournament games (PGN Mentor collections)
+#   2. replays every game through our from-scratch rules engine and builds
+#      two datasets: a broad pre-training pool and an elite (2500+) pool
+#   3. pre-trains the GPT on the broad pool
+#   4. fine-tunes it on the elite pool
+#   5. uploads checkpoints, training logs and the final model as artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_broad:
+        description: "Broad pool: number of real games for pre-training"
+        default: "30000"
+      max_elite:
+        description: "Elite pool: number of 2500+ games for fine-tuning"
+        default: "30000"
+      pretrain_steps:
+        description: "Pre-training optimizer steps (upper bound)"
+        default: "4000"
+      finetune_steps:
+        description: "Fine-tuning optimizer steps (upper bound)"
+        default: "2500"
+      batch_size:
+        description: "Batch size"
+        default: "64"
+      pretrain_minutes:
+        description: "Wall-clock budget for pre-training (minutes)"
+        default: "60"
+      finetune_minutes:
+        description: "Wall-clock budget for fine-tuning (minutes)"
+        default: "45"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boardlens-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    name: Fetch data, pre-train and fine-tune on real games
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      PYTHONUNBUFFERED: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies (CPU PyTorch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy zstandard pytest
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Show environment
+        run: |
+          python -c "import torch, numpy, os; print('torch', torch.__version__, '| numpy', numpy.__version__, '| cpus', os.cpu_count())"
+          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-200 || true
+          mkdir -p logs
+
+      - name: Unit tests
+        run: python -m pytest -q tests
+
+      - name: Fetch real games (PGN Mentor collections)
+        run: python scripts/fetch_data.py --workers 8
+
+      - name: Build legal-move-labelled datasets
+        run: |
+          set -o pipefail
+          python -m boardlens.data build \
+            --max-broad "${{ inputs.max_broad }}" \
+            --max-elite "${{ inputs.max_elite }}" \
+            --workers 4 --chunk-size 200 --val-every 40 --seed 1234 \
+            2>&1 | tee logs/data_build.log
+          cp data/processed/pretrain/meta.json logs/pretrain_dataset_meta.json
+          cp data/processed/finetune/meta.json logs/finetune_dataset_meta.json
+
+      - name: Pre-train on the broad pool
+        run: |
+          set -o pipefail
+          python -m boardlens.train \
+            --data data/processed/pretrain --out checkpoints/pretrain \
+            --steps "${{ inputs.pretrain_steps }}" --batch-size "${{ inputs.batch_size }}" \
+            --lr 0.001 --min-lr 0.00005 --warmup 150 --weight-decay 0.05 \
+            --val-every 250 --val-positions 512 --log-every 50 --save-every 1000 \
+            --time-limit-minutes "${{ inputs.pretrain_minutes }}" --threads 4 --seed 1337 \
+            2>&1 | tee logs/pretrain.log
+
+      - name: Fine-tune on the elite pool
+        run: |
+          set -o pipefail
+          python -m boardlens.train \
+            --data data/processed/finetune --out checkpoints/finetune \
+            --init checkpoints/pretrain/final.pt \
+            --steps "${{ inputs.finetune_steps }}" --batch-size "${{ inputs.batch_size }}" \
+            --lr 0.0002 --min-lr 0.00001 --warmup 100 --weight-decay 0.05 \
+            --val-every 200 --val-positions 512 --log-every 50 --save-every 500 \
+            --time-limit-minutes "${{ inputs.finetune_minutes }}" --threads 4 --seed 2027 \
+            2>&1 | tee logs/finetune.log
+
+      - name: Report results
+        if: always()
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          for name in ("pretrain", "finetune"):
+              p = pathlib.Path("checkpoints") / name / "summary.json"
+              if p.exists():
+                  s = json.loads(p.read_text())
+                  v = s["final_val"]
+                  print(f"[{name}] steps={s['steps_completed']} elapsed={s['elapsed_minutes']}min "
+                        f"best_val_loss={s['best_val_loss']:.4f} val_top1={v['acc']*100:.1f}% "
+                        f"val_top3={v['top3']*100:.1f}% value_acc={v['value_acc']*100:.1f}% "
+                        f"perplexity={v['perplexity']:.2f}")
+              else:
+                  print(f"[{name}] no summary.json")
+          PY
+
+      - name: Upload pre-train run (checkpoints + logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boardlens-pretrain
+          path: checkpoints/pretrain
+          if-no-files-found: warn
+
+      - name: Upload fine-tuned model (checkpoints + logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boardlens-model
+          path: checkpoints/finetune
+          if-no-files-found: warn
+
+      - name: Upload dataset reports and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boardlens-data-report
+          path: logs
+          if-no-files-found: warn
