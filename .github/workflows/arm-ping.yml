@@ -1,0 +1,14 @@
+﻿name: Arm runner ping
+on:
+  push:
+    paths:
+      - .github/workflows/arm-ping.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - run: echo "arm runner online $(uname -a)"
