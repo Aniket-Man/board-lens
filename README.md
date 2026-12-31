@@ -4,7 +4,9 @@
 scratch — its own rules, its own tokenizer, and a small GPT language model trained
 end-to-end on real tournament games. It does not use Stockfish, a chess library,
 or any pre-trained model. At every position it simply predicts the next move,
-one token at a time, and a value head estimates who is winning.
+one token at a time, and a value head estimates who is winning. For actual play
+it wraps the model in a from-scratch look-ahead search (alpha-beta with
+quiescence, iterative deepening and principal variations).
 
 ```
 [64 square tokens][side][castling][en-passant][BOS][ move ][ move ] ... [ move ]
@@ -22,7 +24,7 @@ one token at a time, and a value head estimates who is winning.
 | `boardlens/model.py` | A decoder-only GPT (1.24M parameters, 4 layers, 4 heads, d_model 128) with two heads: a **policy head** tied to the move embeddings that scores only legal moves, and a **value head** that predicts loss / draw / win from the side to move. |
 | `boardlens/data.py` | Ingests real PGN archives, deduplicates games, replays every game through our own rules engine and writes memory-mappable datasets with the played move, all legal moves, the packed position and the game result. |
 | `boardlens/train.py` | Training loop: AdamW, cosine learning-rate schedule with warm-up, gradient clipping, validation metrics, checkpointing and JSONL logs. Optional bfloat16 autocast on CPUs with AVX512-BF16 / AMX. |
-| `boardlens/engine.py` | Playing engine. **Pure LM** samples the policy distribution directly. **Lookahead** expands the top-*k* policy moves, calls the value head on the opponent's most likely replies, and blends value with the policy prior. |
+| `boardlens/engine.py` | Playing engine. **Pure LM** samples the policy distribution directly. **Lookahead** runs iterative-deepening alpha-beta search over policy + forcing candidates, scores leaves with the value head blended with a capture quiescence search (mate/draw detection inside the tree), caches network evaluations and returns a principal variation per root candidate. |
 | `boardlens/server.py` + `web/` | A local web app: a polished board UI with click-to-move, an evaluation bar, the language model's top predictions, engine settings, move history, and a "Watch model" self-play mode. |
 | `boardlens/cli.py` | Terminal tools: `analyze`, `play` and `selfplay`. |
 | `.github/workflows/train.yml` | Fetches the data, builds the datasets, pre-trains, fine-tunes and uploads checkpoints/logs — all on GitHub Actions runners. |
@@ -55,6 +57,42 @@ Chess is already a language; BoardLens writes it down as tokens.
 Because the model is causal, a single forward pass gives the policy and value for
 the final position. Lookahead works by re-running the network on candidate
 positions.
+
+---
+
+## Search: thinking before and after moving
+
+The policy head alone is a statistical reflex: it predicts the next move in one
+forward pass. The **Lookahead** mode adds real search on top of the model's two
+heads, implemented from scratch in `boardlens/engine.py`:
+
+* **Candidate moves from the LM.** At the root the top-`width` policy moves are
+  joined by forcing moves (captures, checks, promotions) that the policy might
+  under-rate. Inside the tree every node expands the top-`width` policy moves
+  plus captures and promotions, and the last ply also scans for quiet mates.
+* **Iterative-deepening alpha-beta (negamax).** The search deepens one ply at a
+  time up to the selected depth (1–4, default 3), keeps the best result from the
+  last completed depth and uses it to order the next iteration. Fail-soft
+  alpha-beta windows prune weak root candidates cheaply; a wall-clock budget
+  (6 s by default) stops deepening gracefully and never discards the last
+  completed depth's result. Checkmate, stalemate and draw rules are detected
+  inside the tree.
+* **Capture-only quiescence search.** At the horizon, captures, recaptures and
+  promotions are resolved past the nominal depth, and all evasions are searched
+  when in check (a mate found there is scored). This stops the engine from
+  grabbing a poisoned pawn or leaving a piece hanging.
+* **Evaluation.** Leaf scores blend the LM value head (`win + 0.5·draw` from the
+  side to move, positional judgement) with the quiescence material result using
+  standard piece values (60% material / 40% LM value by default).
+* **Efficiency.** Network evaluations are cached by `(zobrist, history)`, leaf
+  evaluations skip the policy head, and search nodes use the last 16 history
+  tokens instead of the root's 64 (validation showed almost no loss at 16).
+* **Output.** Every root candidate gets a score, bound flag and principal
+  variation, shown in the web UI and CLI.
+
+The model still supplies the move priors and the positional judgement; the search
+supplies calculation. On the 4-core CPU test machine a depth-3 search takes about
+1.3 s and depth 4 about 5 s.
 
 ---
 
@@ -151,7 +189,7 @@ and perplexity ~30.
 | Start position | 1. e4 — 45.9%, 2. d4 — 34.1%, 3. Nf3 — 11.0%, 4. c4 — 6.7%, 5. b3 — 0.6% |
 | After 1. e4 e5 | 1. Nf3 — 92.4%, 2. Nc3 — 2.4%, 3. Bc4 — 1.5%, 4. d4 — 0.9%, 5. Ne2 — 0.6% |
 
-**Sample self-play game** (lookahead, width 6, depth 2, temperature 0.3, seed 3):
+**Sample self-play game** (from the earlier 2-ply lookahead build: width 6, depth 2, temperature 0.3, seed 3):
 
 ```
 1. Nf3 b6 2. g3 e6 3. c4 d5 4. d3 Ne7 5. Nc3 Ba6 6. a3 Nbc6 7. Bf4 dxc4
@@ -180,10 +218,10 @@ python -m boardlens.server --model checkpoints/finetune/final.pt --port 8000
 ```
 
 The web UI lets you play as White or Black, switch between **Lookahead** and
-**Pure LM** mode, tune temperature / search depth / search width, see the value
-head's win-draw-loss estimate, the policy head's top moves, the engine's
-candidate moves with their principal variations, and watch the model play
-itself.
+**Pure LM** mode, tune temperature / search depth (1–4, default 3) / search
+width, see the value head's win-draw-loss estimate, the policy head's top moves,
+the engine's candidate moves with their scores, depth reached and principal
+variations, and watch the model play itself.
 
 Terminal tools:
 
@@ -208,7 +246,7 @@ The server also exposes a small JSON API:
 | `GET /api/health` | — | `{"ok": true}` |
 | `POST /api/state` | `{"moves": ["e2e4", ...]}` | FEN, legal moves, SAN history, captured pieces, status |
 | `POST /api/analyze` | `{"moves": [...], "top": 5}` | value head distribution + top policy moves |
-| `POST /api/engine` | `{"moves": [...], "mode": "lookahead", "temperature": 0, "depth": 2, "width": 6}` | chosen move, top policy moves, scored candidates with principal variations, resulting state |
+| `POST /api/engine` | `{"moves": [...], "mode": "lookahead", "temperature": 0, "depth": 3, "width": 6}` (optional `time_limit_ms`, default 6000; depth clamped to 1–4, width to 1–16) | chosen move, top policy moves, search stats, scored candidates with principal variations, resulting state |
 
 ---
 
@@ -236,10 +274,16 @@ mismatches; `python-chess` is not used anywhere in the production code.
   short tactics — but it is far from Stockfish-strength.
 * The value head is trained on game outcomes, not engine evaluations, so its
   probabilities are coarse and reflect the level of the players in the data.
-* Lookahead is shallow (2 plies) and wide (top-k moves), because the whole model
-  is re-evaluated for each candidate. It is AlphaZero's recipe in miniature, not
-  a deep search engine.
-* No opening book, no endgame tablebases, no hand-written evaluation function.
+* Lookahead is still a small search: 3–4 plies plus a capture-only quiescence
+  search, with the top-`width` policy moves plus up to four forcing extras per
+  node, because the whole language model is re-evaluated on CPU for every
+  expanded node. It is tactically much sharper than raw policy sampling (it
+  finds mates, escapes and recaptures) but nowhere near a serious engine — the
+  1.24M-parameter model's positional judgement is coarse and it misses long-term
+  plans.
+* Leaf evaluation is not purely learned: it blends the value head with a
+  hand-written material term (standard 1/3/3/5/9 piece values) resolved by the
+  quiescence search. There is still no opening book and no endgame tablebase.
 
 ## Data credits
 

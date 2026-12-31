@@ -124,15 +124,15 @@
           </div>
           <div class="control-grid" id="searchControls">
             <div class="control-row">
-              <label for="depth">Depth <output id="depthOut">2</output></label>
-              <input type="range" id="depth" min="1" max="2" step="1" value="2">
+              <label for="depth">Depth <output id="depthOut">3</output></label>
+              <input type="range" id="depth" min="1" max="4" step="1" value="3">
             </div>
             <div class="control-row">
               <label for="width">Width <output id="widthOut">6</output></label>
               <input type="range" id="width" min="1" max="12" step="1" value="6">
             </div>
           </div>
-          <p class="mode-note" id="modeNote">Candidates come from the policy head; the value head scores each one after the opponent's most likely reply.</p>
+          <p class="mode-note" id="modeNote">The policy head proposes candidate moves; iterative-deepening alpha-beta search with a capture quiescence search scores them using the value head and material, within a 6 s budget.</p>
         </section>
 
         <section class="card policy-card" aria-label="Language model predictions">

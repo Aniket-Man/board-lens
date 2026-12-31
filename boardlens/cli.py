@@ -107,13 +107,19 @@ def cmd_play(args) -> int:
             args.seed = (args.seed + 1) & 0x7FFFFFFF
             board.make_move(res["move"])
             history.append(res["uci"])
-            print(f"\nBoardLens plays {res['san']}  ({res['nodes']} nodes, {res['elapsed_ms']} ms, "
-                  f"value {_value_text(res['value'])})")
+            depth_txt = ""
+            if res.get("depth_reached"):
+                depth_txt = (f"depth {res['depth_reached']}/{res['depth']}, "
+                             f"{res.get('evals', 0)} evals, ")
+            print(f"\nBoardLens plays {res['san']}  ({depth_txt}{res['nodes']} nodes, "
+                  f"{res['elapsed_ms']} ms, value {_value_text(res['value'])})")
             if res.get("candidates"):
                 for c in res["candidates"]:
                     mark = "*" if c["chosen"] else " "
+                    bound = "≤" if c.get("bound") == "upper" else ""
                     pv = " ".join(c.get("pv_san") or c.get("pv") or [])
-                    print(f"   {mark} {c['san']:<8} p={c['prob'] * 100:4.1f}%  q={c['q']:.2f}  {pv}")
+                    print(f"   {mark} {c['san']:<8} p={c['prob'] * 100:4.1f}%  "
+                          f"q={bound}{c['q']:.2f}  {pv}")
             show()
             continue
 
@@ -188,7 +194,7 @@ def main(argv=None) -> int:
     common.add_argument("--threads", type=int, default=4)
     common.add_argument("--mode", choices=["lm", "lookahead"], default="lookahead")
     common.add_argument("--temperature", type=float, default=0.0)
-    common.add_argument("--depth", type=int, default=2)
+    common.add_argument("--depth", type=int, default=3)
     common.add_argument("--width", type=int, default=6)
     common.add_argument("--seed", type=int, default=1)
 

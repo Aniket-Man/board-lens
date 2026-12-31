@@ -75,7 +75,7 @@
     playerColor: "w",
     mode: "lookahead",
     temperature: 0.0,
-    depth: 2,
+    depth: 3,
     width: 6,
     autoPlay: false,
     thinking: false,
@@ -373,16 +373,21 @@
     const a = S.lastEngine;
     if (!a) { el.hidden = true; return; }
     el.hidden = false;
-    $("#decisionMeta").textContent = `${a.nodes} node${a.nodes === 1 ? "" : "s"} · ${a.elapsed_ms} ms · ${a.mode}`;
+    const depthTxt = (a.depth_reached != null && a.depth) ? `depth ${a.depth_reached}/${a.depth} · ` : "";
+    $("#decisionMeta").textContent = `${depthTxt}${a.nodes} node${a.nodes === 1 ? "" : "s"} · ${a.elapsed_ms} ms · ${a.mode}`;
+    $("#decisionMeta").title = a.evals != null
+      ? `${a.evals} network evals · ${a.cache_hits || 0} cache hits · ${a.qnodes || 0} quiescence nodes`
+      : "";
     const list = $("#candidateList");
     if (a.candidates && a.candidates.length) {
       list.innerHTML = a.candidates.map((c) => {
         const pv = (c.pv_san || c.pv || []).filter(Boolean).join(" ");
-        return `<li class="${c.chosen ? "chosen" : ""}" title="policy ${(c.prob * 100).toFixed(1)}% · value-guided q ${c.q.toFixed(3)} · score ${c.score.toFixed(3)}">
+        const bound = c.bound === "upper" ? "≤" : "";
+        return `<li class="${c.chosen ? "chosen" : ""}" title="policy ${(c.prob * 100).toFixed(1)}% · depth ${a.depth_reached || a.depth} · q ${bound}${c.q.toFixed(3)} · score ${c.score.toFixed(3)}">
           <span class="mark">${c.chosen ? "●" : ""}</span>
           <span class="csan">${esc(c.san)}</span>
           <span class="cpv">${esc(pv || "—")}</span>
-          <span class="cnum">p ${(c.prob * 100).toFixed(0)}% · q ${c.q.toFixed(2)}</span>
+          <span class="cnum">p ${(c.prob * 100).toFixed(0)}% · q ${bound}${c.q.toFixed(2)}</span>
         </li>`;
       }).join("");
     } else {
@@ -695,7 +700,7 @@
     document.querySelector(".controls-card").classList.toggle("dimmed", S.mode === "lm");
     $("#modeNote").textContent = S.mode === "lm"
       ? "Pure language model: the probability distribution over legal moves is sampled directly — no search, no hand-written evaluation."
-      : "Candidates come from the policy head; the value head scores each one after the opponent's most likely replies.";
+      : "The policy head proposes candidate moves; iterative-deepening alpha-beta search with a capture quiescence search scores them using the value head and material, within a 6 s budget.";
     const btnAuto = $("#btnAuto");
     btnAuto.textContent = S.autoPlay ? "Stop model" : "Watch model";
     btnAuto.classList.toggle("active", S.autoPlay);

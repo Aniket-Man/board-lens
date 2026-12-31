@@ -196,7 +196,7 @@ class App:
             "load_error": self.load_error,
             "load_seconds": self.load_seconds,
             "datasets": self.dataset_reports(),
-            "defaults": {"mode": "lookahead", "temperature": 0.6, "depth": 2, "width": 6},
+            "defaults": {"mode": "lookahead", "temperature": 0.0, "depth": 3, "width": 6},
         }
         if self.engine is not None:
             cfg = self.engine.cfg
@@ -316,22 +316,29 @@ class Handler(BaseHTTPRequestHandler):
             mode = "lookahead"
         try:
             temperature = float(body.get("temperature", 0.0 if mode == "lookahead" else 0.6))
-            depth = int(body.get("depth", 2))
+            depth = int(body.get("depth", 3))
             width = int(body.get("width", 6))
+            tlim_raw = body.get("time_limit_ms")
+            time_limit_ms = float(tlim_raw) if tlim_raw is not None else None
         except (TypeError, ValueError):
             raise ValueError("invalid engine parameters")
         temperature = min(max(temperature, 0.0), 2.0)
-        depth = min(max(depth, 1), 2)
-        width = min(max(width, 1), 12)
+        depth = min(max(depth, 1), 4)
+        width = min(max(width, 1), 16)
+        if time_limit_ms is not None:
+            time_limit_ms = min(max(time_limit_ms, 100.0), 60000.0)
         seed = body.get("seed")
         if seed is None:
             seed = random.SystemRandom().randrange(1 << 30)
         seed = int(seed) & 0x7FFFFFFF
+        kwargs = dict(
+            moves_uci=moves, mode=mode, temperature=temperature,
+            depth=depth, width=width, seed=seed,
+        )
+        if time_limit_ms is not None:
+            kwargs["time_limit_ms"] = time_limit_ms
         with APP.lock:
-            res = APP.engine.choose_move(
-                moves_uci=moves, mode=mode, temperature=temperature,
-                depth=depth, width=width, seed=seed,
-            )
+            res = APP.engine.choose_move(**kwargs)
         mv = res.pop("move")
         frm, to, promo = mv
         uci = res["uci"]

@@ -547,6 +547,27 @@ class Board:
             self.unmake_move()
         return legal
 
+    def legal_captures(self, include_promotions: bool = True) -> list[tuple[int, int, int]]:
+        """Legal captures (including en passant) and, optionally, promotions."""
+        us = self.turn
+        b = self.b
+        out = []
+        for mv in self._pseudo_moves():
+            frm, to, promo = mv
+            if promo == 0:
+                if b[to] == 0:
+                    pc = b[frm]
+                    if not ((pc & 7) == PAWN and self.ep >= 0 and to == self.ep
+                            and (to & 7) != (frm & 7)):
+                        continue
+            elif not include_promotions:
+                continue
+            self.make_move(mv)
+            if not self.in_check(us):
+                out.append(mv)
+            self.unmake_move()
+        return out
+
     def is_legal(self, move: tuple[int, int, int]) -> bool:
         if move not in self._pseudo_moves():
             return False

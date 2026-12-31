@@ -77,6 +77,9 @@ class TestServer(unittest.TestCase):
         self.assertEqual(meta["training"]["step"], 42)
         self.assertEqual(meta["config"]["n_layer"], 1)
         self.assertEqual(meta["vocab"]["total"], 4393)
+        self.assertEqual(meta["defaults"]["mode"], "lookahead")
+        self.assertEqual(meta["defaults"]["depth"], 3)
+        self.assertEqual(meta["defaults"]["width"], 6)
 
     def test_health(self):
         st, raw = self.get("/api/health")
@@ -136,11 +139,15 @@ class TestServer(unittest.TestCase):
         self.assertEqual(res["analysis"]["mode"], "lookahead")
         self.assertEqual(res["analysis"]["depth"], 2)
         self.assertEqual(res["analysis"]["width"], 4)
-        self.assertEqual(len(res["analysis"]["candidates"]), 4)
+        self.assertGreaterEqual(len(res["analysis"]["candidates"]), 4)
         self.assertEqual(sum(c["chosen"] for c in res["analysis"]["candidates"]), 1)
+        self.assertGreaterEqual(res["analysis"]["depth_reached"], 1)
+        self.assertGreater(res["analysis"]["qnodes"], 0)
+        self.assertIn("evals", res["analysis"])
         for c in res["analysis"]["candidates"]:
             self.assertTrue(0.0 <= c["q"] <= 1.0)
             self.assertTrue(c["pv_san"])
+            self.assertIn(c["bound"], (None, "upper"))
         self.assertEqual(res["analysis"]["state"]["turn"], "w")   # after black's reply
         self.assertEqual(res["analysis"]["state"]["sans"][0], "e4")
         # pure LM mode returns a legal move with 1 node
@@ -149,6 +156,22 @@ class TestServer(unittest.TestCase):
         self.assertEqual(res2["analysis"]["nodes"], 1)
         self.assertEqual(res2["analysis"]["mode"], "lm")
         self.assertIn(res2["move"]["uci"], self.post("/api/state", {"moves": []})[1]["legal"])
+
+    def test_engine_clamps_depth_width_and_time(self):
+        st, res = self.post("/api/engine", {"moves": [], "mode": "lookahead",
+                                            "depth": 99, "width": 99, "time_limit_ms": 150})
+        self.assertEqual(st, 200)
+        a = res["analysis"]
+        self.assertEqual(a["depth"], 4)
+        self.assertEqual(a["width"], 16)
+        self.assertEqual(a["time_limit_ms"], 150.0)
+        self.assertGreaterEqual(a["depth_reached"], 1)
+        self.assertLessEqual(a["depth_reached"], 4)
+        self.assertIn(res["move"]["uci"], self.post("/api/state", {"moves": []})[1]["legal"])
+        # invalid engine parameter types are rejected
+        st, err = self.post("/api/engine", {"moves": [], "depth": "deep"})
+        self.assertEqual(st, 400)
+        self.assertIn("invalid engine parameters", err["error"])
 
     def test_engine_rejects_terminal_position(self):
         moves = ["f2f3", "e7e5", "g2g4", "d8h4"]

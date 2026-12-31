@@ -5,7 +5,7 @@ import unittest
 import torch
 
 from boardlens.chess import Board
-from boardlens.engine import BoardLensEngine, play_game
+from boardlens.engine import BoardLensEngine, play_game, MAX_FORCING
 from boardlens.model import GPT, GPTConfig
 
 
@@ -49,11 +49,52 @@ class TestEngine(unittest.TestCase):
         board = Board()
         for u in ["e2e4", "e7e5"]:
             board.make_move(board.uci_to_move(u))
-        self.assertIn(res["uci"], [board.move_to_uci(m) for m in board.legal_moves()])
+        legal = {board.move_to_uci(m) for m in board.legal_moves()}
+        self.assertIn(res["uci"], legal)
         self.assertGreater(res["nodes"], 5)
-        self.assertEqual(len(res["candidates"]), 4)
+        self.assertGreaterEqual(len(res["candidates"]), 4)
+        self.assertLessEqual(len(res["candidates"]), 4 + MAX_FORCING)
+        self.assertEqual(len({c["uci"] for c in res["candidates"]}), len(res["candidates"]))
+        for c in res["candidates"]:
+            self.assertIn(c["uci"], legal)
+            self.assertTrue(c["pv_san"])
+            self.assertTrue(0.0 <= c["q"] <= 1.0)
         self.assertTrue(any(c["chosen"] for c in res["candidates"]))
         self.assertEqual(sum(c["chosen"] for c in res["candidates"]), 1)
+        self.assertGreaterEqual(res["depth_reached"], 1)
+        self.assertGreater(res["qnodes"], 0)
+        self.assertEqual(res["material_weight"], 0.6)
+        self.assertIn("time_limit_ms", res)
+
+    def test_lookahead_finds_mate_in_one(self):
+        res = self.engine.choose_move(fen="7k/5ppp/8/8/8/8/8/R6K w - - 0 1",
+                                      mode="lookahead", depth=2, width=6, temperature=0.0)
+        self.assertEqual(res["uci"], "a1a8")
+        self.assertEqual(res["san"], "Ra8#")
+        chosen = next(c for c in res["candidates"] if c["chosen"])
+        self.assertGreaterEqual(chosen["q"], 0.99)
+        self.assertIn("Ra8#", chosen["pv_san"])
+
+    def test_lookahead_wins_hanging_queen(self):
+        res = self.engine.choose_move(fen="4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1",
+                                      mode="lookahead", depth=2, width=6, temperature=0.0)
+        self.assertEqual(res["uci"], "d1d5")
+        self.assertEqual(res["san"], "Rxd5")
+        cand = {c["uci"]: c for c in res["candidates"]}
+        self.assertIn("d1d5", cand)
+        self.assertTrue(cand["d1d5"]["chosen"])
+
+    def test_quiescence_resolves_recapture(self):
+        # Qxb2?? cxb2 loses the queen for a pawn.  With material-only leaf
+        # evaluation the quiescence search alone must see the recapture.
+        res = self.engine.choose_move(fen="4k3/8/8/8/8/2p5/1p6/1Q2K3 w - - 0 1",
+                                      mode="lookahead", depth=1, width=8, temperature=0.0,
+                                      material_weight=1.0)
+        self.assertNotEqual(res["uci"], "b1b2")
+        cand = {c["uci"]: c for c in res["candidates"]}
+        self.assertIn("b1b2", cand)
+        chosen = next(c for c in res["candidates"] if c["chosen"])
+        self.assertLess(cand["b1b2"]["q"], chosen["q"] - 0.3)
 
     def test_terminal_position_rejected(self):
         with self.assertRaises(ValueError):

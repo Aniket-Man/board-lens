@@ -1,6 +1,6 @@
 import unittest
 
-from boardlens.chess import Board, START_FEN, WHITE, BLACK
+from boardlens.chess import Board, START_FEN, WHITE, BLACK, PAWN
 
 
 class TestPerft(unittest.TestCase):
@@ -128,6 +128,37 @@ class TestRules(unittest.TestCase):
         self.assertEqual(Board("8/8/4k3/8/8/4K3/8/5B2 w - - 0 1").status(), "draw-material")
         self.assertEqual(Board("2b1k3/8/4K3/8/8/8/8/5B2 w - - 0 1").status(), "draw-material")
         self.assertEqual(Board("3bk3/8/4K3/8/8/8/8/5B2 w - - 0 1").status(), "ongoing")
+
+    def test_legal_captures_matches_filtered_moves(self):
+        cases = [
+            START_FEN,
+            "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",  # en passant
+            "4r2k/8/8/8/8/8/3nR3/4K3 w - - 0 1",                            # pinned rook
+            "4k3/P7/8/8/8/8/8/4K3 w - - 0 1",                               # promotions
+            "1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1",                             # capture-promotions
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        ]
+        for fen in cases:
+            b = Board(fen)
+            expected = []
+            for mv in b.legal_moves():
+                frm, to, promo = mv
+                is_ep = ((b.b[frm] & 7) == PAWN and b.ep >= 0 and to == b.ep
+                         and (to & 7) != (frm & 7))
+                if promo or b.b[to] or is_ep:
+                    expected.append(mv)
+            self.assertEqual(set(b.legal_captures()), set(expected), fen)
+            self.assertEqual(
+                set(b.legal_captures(include_promotions=False)),
+                {mv for mv in expected if mv[2] == 0},
+                fen,
+            )
+        b = Board("4r2k/8/8/8/8/8/3nR3/4K3 w - - 0 1")
+        caps = {b.move_to_uci(m) for m in b.legal_captures()}
+        self.assertNotIn("e2d2", caps)       # pinned rook cannot capture the knight
+        self.assertIn("e2e8", caps)          # capturing the pinning rook is legal
+        b = Board("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3")
+        self.assertIn("e5f6", {b.move_to_uci(m) for m in b.legal_captures()})
 
     def test_parse_san_annotations(self):
         b = Board()
